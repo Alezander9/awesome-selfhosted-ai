@@ -12,6 +12,7 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 env:
   ACTIVE_DAYS: 90
@@ -19,6 +20,7 @@ env:
   MIN_STARS: 500
   RISING_MIN_STARS: 100
   RISING_MAX_AGE_DAYS: 365
+  COMMIT_WINDOW: 30
 
 jobs:
   refresh:
@@ -28,10 +30,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: node scripts/validate.mjs
       - run: node scripts/update.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Open PR if data changed
+      - name: Commit, open PR and merge when data changed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -41,5 +44,17 @@ jobs:
           git config user.email "bot@glincker.com"
           git checkout -b "$branch"
           git commit -am "chore: weekly health refresh"
-          git push -u origin "$branch"
-          gh pr create --title "chore: weekly health refresh" --body "Automated refresh of stars, last push and status. Projects past the stale threshold move to Unmaintained."
+          git push --force -u origin "$branch"
+          url=$(gh pr create --title "chore: weekly health refresh" --body "Automated refresh of stars, last human commit and status. Bot commits (Dependabot, Renovate, Actions) do not count as activity. Projects past the stale threshold move to Unmaintained.")
+          gh pr merge "$url" --squash --delete-branch
+      - name: Open an issue when the refresh fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if gh issue list --label refresh-failed --state open --json number --jq 'length' | grep -qv '^0$'; then
+            echo "an open refresh-failed issue exists"; exit 0
+          fi
+          gh label create refresh-failed --color B60205 --description "Weekly refresh job failed" 2>/dev/null || true
+          gh issue create --label refresh-failed --title "Weekly refresh failed" --body "The weekly refresh failed: $run_url"
