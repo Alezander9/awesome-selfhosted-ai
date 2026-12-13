@@ -25,12 +25,33 @@ const headers = {
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
 }
 
+// pushed_at moves on any push to any branch, so bots keep dead repos looking alive.
+// Activity is the newest commit on the default branch that a bot did not make.
+const COMMIT_WINDOW = Number(process.env.COMMIT_WINDOW ?? 30)
+const BOT_LOGIN = /(\[bot\]$|^dependabot|^renovate|^github-actions|^pre-commit-ci|^allcontributors|^imgbot|^snyk-bot)/i
+const BOT_MESSAGE = /^(chore|build|ci)(\(deps(-dev)?\))?[:!]\s*(bump|update|upgrade|pin)|^bump |^\[?(dependabot|renovate)/i
+const isBotCommit = (c) =>
+  c.author?.type === 'Bot' ||
+  BOT_LOGIN.test(c.author?.login ?? '') ||
+  BOT_LOGIN.test(c.commit?.author?.name ?? '') ||
+  BOT_MESSAGE.test(c.commit?.message ?? '')
+
+async function lastHumanCommit(repo, branch) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=${COMMIT_WINDOW}`, { headers })
+  if (!res.ok) return null
+  const commits = await res.json()
+  if (!Array.isArray(commits) || commits.length === 0) return null
+  const pick = commits.find((c) => !isBotCommit(c)) ?? commits[commits.length - 1] // all bots: at least this old
+  return pick.commit?.committer?.date ?? pick.commit?.author?.date ?? null
+}
+
 async function fetchHealth(repo) {
   const res = await fetch(`https://api.github.com/repos/${repo}`, { headers })
   if (res.status === 404) return { status: 'gone' }
   if (!res.ok) return null // transient: keep the previous snapshot
   const r = await res.json()
-  const days = (Date.now() - new Date(r.pushed_at).getTime()) / 86400000
+  const humanPush = (await lastHumanCommit(repo, r.default_branch)) ?? r.pushed_at
+  const days = (Date.now() - new Date(humanPush).getTime()) / 86400000
   let status = 'active'
   if (r.archived) status = 'archived'
   else if (days > SLOW_DAYS) status = 'stale'
@@ -38,18 +59,24 @@ async function fetchHealth(repo) {
   return {
     status,
     stars: r.stargazers_count,
-    pushed: r.pushed_at.slice(0, 10),
+    pushed: humanPush.slice(0, 10),
     created: r.created_at.slice(0, 10),
     license: r.license?.spdx_id ?? 'NOASSERTION',
     checked: new Date().toISOString().slice(0, 10),
   }
 }
 
-const health = {}
-for (const p of projects) {
-  const fresh = await fetchHealth(p.repo)
-  health[p.repo] = fresh ?? previous[p.repo] ?? { status: 'unknown' }
-}
+const results = new Map()
+const queue = [...projects]
+await Promise.all(
+  Array.from({ length: 8 }, async () => {
+    for (let p = queue.shift(); p; p = queue.shift()) {
+      results.set(p.repo, (await fetchHealth(p.repo)) ?? previous[p.repo] ?? { status: 'unknown' })
+    }
+  }),
+)
+// Insert in projects.json order so the weekly diff only shows real changes.
+const health = Object.fromEntries(projects.map((p) => [p.repo, results.get(p.repo)]))
 writeFileSync('data/health.json', JSON.stringify(health, null, 2) + '\n')
 
 const fmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n ?? 0))
