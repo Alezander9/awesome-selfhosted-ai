@@ -2162,5 +2162,11 @@
     "category": "Model Gateways and Routers",
     "description": "Self-hosted Rust gateway that routes model requests across providers with failover and token limits.",
     "rising": true
+  },
+  {
+    "name": "RocketRide",
+    "repo": "rocketride-org/rocketride-server",
+    "category": "Agents and Automation",
+    "description": "Open source AI meta-harness: build, test and run AI agents in production, with any model."
   }
 ]
