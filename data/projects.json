@@ -2168,5 +2168,11 @@
     "repo": "rocketride-org/rocketride-server",
     "category": "Agents and Automation",
     "description": "Open source AI meta-harness: build, test and run AI agents in production, with any model."
+  },
+  {
+    "name": "MyAgents",
+    "repo": "hAcKlyc/MyAgents",
+    "category": "Coding Assistants",
+    "description": "Local-first Tauri desktop workbench for Claude Code, Codex, DeepSeek Harness, MCP tools, and script-gated tasks."
   }
 ]
